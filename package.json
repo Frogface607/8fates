@@ -12,6 +12,7 @@
     "prebuild": "tsx scripts/build-lore-graph.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.95.2",
     "@supabase/supabase-js": "^2.97.0",
     "@tailwindcss/postcss": "^4.2.0",
     "@types/node": "^25.3.0",
