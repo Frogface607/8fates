@@ -108,3 +108,10 @@ export interface Newspaper {
   headline: string;
   content: string;
 }
+
+// v2 types (Sprint 1) — re-exported so existing import paths still work
+export type {
+  Episode, EpisodeBeat, EpisodeSession, World, RunStatus,
+  Card, CardType, GMTurnRequest, GMTurnResponse,
+} from './episode-types';
+export { WORLDS, isAlive } from './episode-types';
