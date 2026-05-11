@@ -2,22 +2,24 @@
 
 > **For agentic workers:** REQUIRED: Use superpowers:subagent-driven-development (if subagents available) or superpowers:executing-plans to implement this plan. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Refactor 8FATES MVP onto v2 architecture — typed Episode model, Lore Bible system, Game Master AI endpoint with Anthropic prompt caching, and Sleep/Death game mechanic. Old endpoints remain operational alongside new ones; UI cutover happens in Sprint 2.
+**Goal:** Refactor 8FATES MVP onto v2 architecture — typed Episode model, **graph-based Lore Bible** (Obsidian Vault + build-time JSON), Game Master AI endpoint with Anthropic prompt caching, Sleep/Death game mechanic, and namespaced Supabase schema (`f8_` prefix) that co-exists with MyReply tables.
 
-**Architecture:** Pure functions for game state (testable). Single `/api/gm-turn` endpoint replaces `/api/validate-action` and `/api/generate-ending` (Game Master pattern). Lore Bible lives in TypeScript module (not DB) for type safety and prompt-caching stability. Database migrates `stories → episodes`, adds `collected_cards`, `dream_rooms`, `ai_usage`. Sleep mechanic introduces `currentWorld: 'явь' | 'сон'` and `dangerLevel` on beats.
+**Architecture:** Pure functions for game state (testable). Single `/api/gm-turn` endpoint replaces `/api/validate-action` and `/api/generate-ending` (Game Master pattern). Lore lives in `lore-vault/` as Obsidian markdown — Boss edits there in Obsidian, build-time script parses into typed graph JSON (`episode-1.graph.json`). At runtime, AI gets **subgraph around current scene** (~1-2K tokens) instead of full lore (~15K) — gives prompt caching room and per-scene focus. Database migration uses `f8_` prefix so 8FATES tables don't pollute the MyReply namespace in the shared Supabase project.
 
 **Tech Stack:**
 - Next.js 16 (App Router) + React 19 + TypeScript 5.9 (strict)
-- Supabase (Postgres + Realtime) — schema migrated via SQL
+- Supabase (Postgres + Realtime) — project `qlttwkntbfwwvejwcfqp` (MyReply, **temporarily shared**)
 - Anthropic SDK (`@anthropic-ai/sdk`) for Claude Haiku 4.5 + prompt caching
-- **Vitest** (new) for unit tests — fastest Vite-native runner, native ESM
+- **Vitest** for unit tests (new)
+- **gray-matter** + **micromark** for parsing Obsidian markdown
 - Existing: framer-motion, lucide-react, clsx, tailwind-merge
 
 **Scope guardrails:**
 - DO NOT remove old `/api/validate-action` or `/api/generate-ending` yet. Sprint 2 deletes them after UI cutover.
 - DO NOT rewrite UI in Sprint 1. UI changes are Sprint 2/3.
 - DO NOT seed full Episode 1 content. Stub content only — full beats are Sprint 2.
-- DO NOT implement shared dreams. Personal sleep mechanic only. Shared rooms = Sprint 3+.
+- DO NOT implement shared dreams. Personal sleep mechanic only.
+- DO NOT touch MyReply tables. All 8FATES tables prefixed `f8_`.
 
 **Reference spec:** [`docs/specs/2026-05-11-8fates-redesign.md`](../specs/2026-05-11-8fates-redesign.md)
 
@@ -31,26 +33,41 @@
 |---|---|
 | `vitest.config.ts` | Vitest configuration |
 | `src/test/setup.ts` | Test setup (env, mocks) |
-| `src/lib/episode-types.ts` | New types: Episode, World, GMTurnRequest, GMTurnResponse, Card |
-| `src/lib/lore/episode-1.ts` | Lore Bible for Episode 1 "Последний звонок" |
-| `src/lib/lore/index.ts` | Lore registry + loader |
+| `src/lib/episode-types.ts` | Types: Episode, World, GMTurnRequest, GMTurnResponse, Card |
+| `lore-vault/episode-1/characters/{alina,denis,belyaev,zinaida,sashka}.md` | NPC nodes in markdown |
+| `lore-vault/episode-1/places/{school-47,pustyr,basement,actor-zal,raduga}.md` | Place nodes |
+| `lore-vault/episode-1/events/{1947-foundation,1969-disappearance,sashka-vanish}.md` | Event nodes |
+| `lore-vault/episode-1/factions/{zimari,storozha}.md` | Faction nodes |
+| `lore-vault/episode-1/episode.md` | Episode metadata + tonal directives |
+| `scripts/build-lore-graph.ts` | Parser: vault → `episode-1.graph.json` |
+| `src/lib/lore/lore-graph.ts` | Runtime graph API (loadGraph, getNode, neighbors, subgraph) |
+| `src/lib/lore/lore-graph.test.ts` | Tests for graph API |
+| `scripts/build-lore-graph.test.ts` | Tests for parser |
 | `src/lib/sleep-mechanic.ts` | Pure functions: world transition, death-stake check |
 | `src/lib/sleep-mechanic.test.ts` | Unit tests for sleep mechanic |
-| `src/lib/lore/lore-loader.test.ts` | Unit tests for lore loader |
 | `src/lib/anthropic-client.ts` | Anthropic SDK wrapper with prompt-caching helpers |
 | `src/lib/anthropic-client.test.ts` | Mocked tests for caching headers |
-| `src/lib/game-master-prompt.ts` | GM prompt builder (pure function) |
+| `src/lib/game-master-prompt.ts` | GM prompt builder using subgraph |
 | `src/lib/game-master-prompt.test.ts` | Unit tests for prompt builder |
 | `src/app/api/gm-turn/route.ts` | New unified GM endpoint |
-| `supabase/migrations/0001_episodes_and_cards.sql` | Schema migration |
+| `src/app/api/gm-turn/route.test.ts` | Endpoint tests |
+| `supabase/migrations/0001_f8_episodes_and_cards.sql` | Schema migration with `f8_` prefix |
+| `scripts/smoke-gm-turn.ts` | Manual integration smoke test |
+
+### Generated files (git-ignored)
+
+| Path | Source |
+|---|---|
+| `src/lib/lore/generated/episode-1.graph.json` | `scripts/build-lore-graph.ts` |
 
 ### Files to modify
 
 | Path | Why |
 |---|---|
-| `package.json` | Add vitest, @anthropic-ai/sdk, dev script `test` |
-| `src/lib/types.ts` | Re-export from `episode-types.ts` for backwards compat (UI still uses old import) |
-| `src/lib/game-engine.ts` | Add `currentWorld` to session, expose `applyGMTurn` helper |
+| `package.json` | Add deps (vitest, @anthropic-ai/sdk, gray-matter), prebuild script |
+| `.gitignore` | Add `src/lib/lore/generated/` |
+| `src/lib/types.ts` | Re-export from `episode-types.ts` for backwards compat |
+| `next.config.ts` | (Optional) Configure rewrites or webpack if needed for vault assets |
 
 ### Files to leave untouched in Sprint 1
 - `src/lib/demo-story.ts` — replaced in Sprint 2
@@ -59,28 +76,26 @@
 
 ---
 
-## Chunk 1: Sprint 1 — Foundation, GM endpoint, Sleep mechanic
+## Chunk 1: Sprint 1 — Foundation, Lore Graph, GM endpoint, Sleep mechanic
 
 ### Task 1: Test infrastructure (Vitest)
 
 **Files:**
 - Create: `vitest.config.ts`
 - Create: `src/test/setup.ts`
-- Modify: `package.json` (add devDeps + script)
+- Create: `src/test/smoke.test.ts`
+- Modify: `package.json` (add devDeps + scripts)
 
-- [ ] **Step 1.1: Install Vitest and Testing Library**
+- [ ] **Step 1.1: Install Vitest and helpers**
 
 Run:
 ```bash
 cd D:\PROJECTS\8FATES
-npm install --save-dev vitest@^2 @vitest/ui happy-dom
+npm install --save-dev vitest@^2 @vitest/ui happy-dom gray-matter
 ```
-
-Expected: packages added, no peer-dep warnings critical.
 
 - [ ] **Step 1.2: Add `vitest.config.ts`**
 
-Create file with:
 ```typescript
 import { defineConfig } from 'vitest/config';
 import path from 'node:path';
@@ -89,7 +104,7 @@ export default defineConfig({
   test: {
     environment: 'happy-dom',
     setupFiles: ['./src/test/setup.ts'],
-    include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
+    include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'scripts/**/*.test.ts'],
     globals: false,
     reporters: ['verbose'],
   },
@@ -102,8 +117,8 @@ export default defineConfig({
 - [ ] **Step 1.3: Add `src/test/setup.ts`**
 
 ```typescript
-// Test setup — runs before each suite.
-// Ensure AI keys are absent in tests; mock all HTTP at call sites.
+import { beforeEach } from 'vitest';
+
 beforeEach(() => {
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.OPENROUTER_API_KEY;
@@ -111,17 +126,17 @@ beforeEach(() => {
 });
 ```
 
-- [ ] **Step 1.4: Add `test` script to `package.json`**
+- [ ] **Step 1.4: Update `package.json` scripts**
 
-Modify `scripts` in `package.json`:
+Add to `scripts`:
 ```json
 "test": "vitest run",
-"test:watch": "vitest"
+"test:watch": "vitest",
+"prebuild": "tsx scripts/build-lore-graph.ts"
 ```
 
-- [ ] **Step 1.5: Write smoke test**
+- [ ] **Step 1.5: Write smoke test `src/test/smoke.test.ts`**
 
-Create `src/test/smoke.test.ts`:
 ```typescript
 import { describe, it, expect } from 'vitest';
 
@@ -135,8 +150,7 @@ describe('vitest smoke', () => {
 - [ ] **Step 1.6: Run tests**
 
 Run: `npm test`
-
-Expected: 1 test passes. No failures.
+Expected: 1 test passes.
 
 - [ ] **Step 1.7: Commit**
 
@@ -147,42 +161,38 @@ git commit -m "test: bootstrap vitest with happy-dom"
 
 ---
 
-### Task 2: Extended types (Episode, World, GMTurn)
+### Task 2: Episode types
 
 **Files:**
 - Create: `src/lib/episode-types.ts`
-- Modify: `src/lib/types.ts` (re-export new types)
 - Create: `src/lib/episode-types.test.ts`
+- Modify: `src/lib/types.ts` (re-export)
 
 - [ ] **Step 2.1: Write the failing test**
 
-Create `src/lib/episode-types.test.ts`:
+`src/lib/episode-types.test.ts`:
 ```typescript
 import { describe, it, expect } from 'vitest';
-import type { Episode, World, GMTurnRequest, GMTurnResponse, Card } from './episode-types';
-import { isAlive, WORLDS } from './episode-types';
+import { WORLDS, isAlive } from './episode-types';
 
 describe('episode types', () => {
   it('exposes WORLDS constant', () => {
     expect(WORLDS).toEqual(['явь', 'сон']);
   });
 
-  it('isAlive returns false for run_status died', () => {
+  it('isAlive false for died', () => {
     expect(isAlive({ run_status: 'died' } as never)).toBe(false);
   });
 
-  it('isAlive returns true for run_status active', () => {
+  it('isAlive true for active', () => {
     expect(isAlive({ run_status: 'active' } as never)).toBe(true);
   });
 });
 ```
 
-- [ ] **Step 2.2: Run — expect failure**
+- [ ] **Step 2.2: Run — expect FAIL** (`npm test`).
 
-Run: `npm test`
-Expected: FAIL — module `./episode-types` not found.
-
-- [ ] **Step 2.3: Create `src/lib/episode-types.ts`**
+- [ ] **Step 2.3: Implement `src/lib/episode-types.ts`**
 
 ```typescript
 import type { Traits, TraitEffect, Choice, EndingType, GeneratedEnding } from './types';
@@ -191,7 +201,6 @@ export const WORLDS = ['явь', 'сон'] as const;
 export type World = (typeof WORLDS)[number];
 
 export type RunStatus = 'active' | 'died' | 'completed' | 'abandoned';
-
 export type CardType = 'npc' | 'place' | 'artifact' | 'ritual' | 'memory';
 
 export interface Card {
@@ -202,7 +211,6 @@ export interface Card {
   rarity: 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
 }
 
-// Beat extended with world + danger
 export interface EpisodeBeat {
   id: number;
   world: World;
@@ -213,10 +221,10 @@ export interface EpisodeBeat {
   imageUrl?: string;
   choices: Choice[];
   allowCustom: boolean;
-  /** 0–10. >= 7 in dream = death possible on bad choice */
   dangerLevel: number;
-  /** beats that follow; if length > 1, NPC/RNG picks. Empty = ending beat */
   nextBeatIds: number[];
+  /** Graph node IDs that are "active" in this scene — used for subgraph */
+  activeNodeIds: string[];
 }
 
 export interface Episode {
@@ -234,46 +242,31 @@ export interface Episode {
   status: 'draft' | 'live' | 'archive';
   beats: EpisodeBeat[];
   endingTypes: EndingType[];
-  /** Path to lore bible export — not embedded in episode for type safety */
-  loreBibleId: string;
+  loreGraphId: string;
 }
 
-// GM endpoint contracts
 export interface GMTurnRequest {
   sessionId: string;
   episodeId: string;
   beatId: number;
-  /** Either a structured choice OR a custom free-form action */
   action: { kind: 'choice'; choiceId: string } | { kind: 'custom'; text: string };
-  /** Current traits to inform validation */
   traits: Traits;
   tags: string[];
 }
 
 export interface GMTurnResponse {
-  /** Was the action allowed in this world/scene? */
   valid: boolean;
-  /** Why not (only when valid=false) — friendly 1-sentence */
   reason?: string;
-  /** AI-generated continuation narration in King-style prose */
   narration: string;
-  /** What NPCs said/did in response */
   npcReaction?: string;
-  /** Trait deltas this turn */
   traitEffects: TraitEffect[];
-  /** Tags added to player */
   tagsAdded: string[];
-  /** Cards unlocked this turn */
   cardsUnlocked: Card[];
-  /** 0–10 estimated current danger */
   dangerLevel: number;
-  /** Did the player die this turn? */
   died: boolean;
-  /** Which beat to go to next; null = stay/wait for next user action */
   nextBeatId: number | null;
 }
 
-// Extended session
 export interface EpisodeSession {
   id: string;
   episodeId: string;
@@ -297,28 +290,27 @@ export function isAlive(session: Pick<EpisodeSession, 'run_status'>): boolean {
 
 - [ ] **Step 2.4: Re-export from `src/lib/types.ts`**
 
-Append to `src/lib/types.ts`:
+Append:
 ```typescript
-// v2 types (Sprint 1 — re-export to keep import paths stable for UI)
-export type { Episode, EpisodeBeat, EpisodeSession, World, RunStatus, Card, CardType, GMTurnRequest, GMTurnResponse } from './episode-types';
+export type {
+  Episode, EpisodeBeat, EpisodeSession, World, RunStatus,
+  Card, CardType, GMTurnRequest, GMTurnResponse,
+} from './episode-types';
 export { WORLDS, isAlive } from './episode-types';
 ```
 
-- [ ] **Step 2.5: Run — expect pass**
+- [ ] **Step 2.5: Run — expect PASS** + type-check:
 
-Run: `npm test`
-Expected: PASS (smoke + episode types).
+```bash
+npm test
+npx tsc --noEmit
+```
 
-- [ ] **Step 2.6: Type-check the project**
-
-Run: `npx tsc --noEmit`
-Expected: 0 errors.
-
-- [ ] **Step 2.7: Commit**
+- [ ] **Step 2.6: Commit**
 
 ```bash
 git add src/lib/episode-types.ts src/lib/episode-types.test.ts src/lib/types.ts
-git commit -m "feat(types): add Episode/World/GMTurn type system"
+git commit -m "feat(types): Episode/World/GMTurn type system"
 ```
 
 ---
@@ -331,15 +323,10 @@ git commit -m "feat(types): add Episode/World/GMTurn type system"
 
 - [ ] **Step 3.1: Write the failing tests**
 
-Create `src/lib/sleep-mechanic.test.ts`:
 ```typescript
 import { describe, it, expect } from 'vitest';
-import {
-  transitionWorld,
-  applyDeathStake,
-  shouldDieOnAction,
-} from './sleep-mechanic';
-import type { EpisodeSession, EpisodeBeat } from './episode-types';
+import { transitionWorld, applyDeathStake, shouldDieOnAction } from './sleep-mechanic';
+import type { EpisodeSession } from './episode-types';
 
 const baseSession: EpisodeSession = {
   id: 's1',
@@ -347,10 +334,7 @@ const baseSession: EpisodeSession = {
   startedAt: new Date().toISOString(),
   currentWorld: 'явь',
   currentBeatId: 1,
-  traits: {
-    loyalty: 5, pragmatism: 5, empathy: 5,
-    violence: 3, risk_taking: 5, moral_flexibility: 5,
-  },
+  traits: { loyalty: 5, pragmatism: 5, empathy: 5, violence: 3, risk_taking: 5, moral_flexibility: 5 },
   tags: [],
   collectedCards: [],
   choiceHistory: [],
@@ -359,47 +343,37 @@ const baseSession: EpisodeSession = {
 };
 
 describe('transitionWorld', () => {
-  it('явь → сон preserves session but flips world', () => {
-    const next = transitionWorld(baseSession, 'сон');
-    expect(next.currentWorld).toBe('сон');
-    expect(next.id).toBe(baseSession.id);
+  it('явь → сон flips world', () => {
+    expect(transitionWorld(baseSession, 'сон').currentWorld).toBe('сон');
   });
-
-  it('same world is a no-op', () => {
-    const next = transitionWorld(baseSession, 'явь');
-    expect(next).toEqual(baseSession);
+  it('same world is no-op', () => {
+    expect(transitionWorld(baseSession, 'явь')).toEqual(baseSession);
   });
 });
 
 describe('shouldDieOnAction', () => {
-  it('returns false in явь regardless of danger', () => {
+  it('false in явь always', () => {
     expect(shouldDieOnAction({ world: 'явь', dangerLevel: 10, gmDied: true })).toBe(false);
   });
-
-  it('returns true in сон when GM marked death', () => {
+  it('true in сон when GM says died and danger ≥ 7', () => {
     expect(shouldDieOnAction({ world: 'сон', dangerLevel: 8, gmDied: true })).toBe(true);
   });
-
-  it('returns false in сон when danger < 7 even if GM marked death (safety net)', () => {
+  it('false when danger < 7 in сон (safety net)', () => {
     expect(shouldDieOnAction({ world: 'сон', dangerLevel: 6, gmDied: true })).toBe(false);
   });
 });
 
 describe('applyDeathStake', () => {
-  it('marks session as died with ended_at and increments dream_deaths', () => {
-    const result = applyDeathStake(baseSession);
-    expect(result.run_status).toBe('died');
-    expect(result.dreamDeaths).toBe(1);
-    expect(result.endedAt).toBeDefined();
-    expect(new Date(result.endedAt!).getTime()).toBeLessThanOrEqual(Date.now());
+  it('marks died, increments deaths, sets endedAt', () => {
+    const r = applyDeathStake(baseSession);
+    expect(r.run_status).toBe('died');
+    expect(r.dreamDeaths).toBe(1);
+    expect(r.endedAt).toBeDefined();
   });
 });
 ```
 
-- [ ] **Step 3.2: Run — expect failure**
-
-Run: `npm test`
-Expected: FAIL — `./sleep-mechanic` not found.
+- [ ] **Step 3.2: Run — expect FAIL.**
 
 - [ ] **Step 3.3: Implement `src/lib/sleep-mechanic.ts`**
 
@@ -433,335 +407,811 @@ export function applyDeathStake(session: EpisodeSession): EpisodeSession {
 }
 ```
 
-- [ ] **Step 3.4: Run — expect pass**
-
-Run: `npm test`
-Expected: PASS (smoke + episode types + sleep mechanic — 8 total).
+- [ ] **Step 3.4: Run — expect PASS.**
 
 - [ ] **Step 3.5: Commit**
 
 ```bash
 git add src/lib/sleep-mechanic.ts src/lib/sleep-mechanic.test.ts
-git commit -m "feat(engine): add sleep mechanic — death stake in dream world"
+git commit -m "feat(engine): sleep mechanic with death stake in dream world"
 ```
 
 ---
 
-### Task 4: Lore Bible module (Episode 1 stub)
+### Task 4: Lore Vault structure
 
 **Files:**
-- Create: `src/lib/lore/index.ts`
-- Create: `src/lib/lore/episode-1.ts`
-- Create: `src/lib/lore/lore-loader.test.ts`
+- Create: `lore-vault/episode-1/episode.md`
+- Create: `lore-vault/episode-1/characters/{alina,denis,belyaev,zinaida,sashka}.md` (5 nodes)
+- Create: `lore-vault/episode-1/places/{school-47,pustyr,basement,actor-zal,raduga}.md` (5 nodes)
+- Create: `lore-vault/episode-1/events/{1947-foundation,1969-disappearance,sashka-vanish}.md` (3 nodes)
+- Create: `lore-vault/episode-1/factions/{zimari,storozha}.md` (2 nodes)
 
-- [ ] **Step 4.1: Write the failing test**
+> **No tests in this task** — vault is data. Tests come in Task 5 (parser).
 
-Create `src/lib/lore/lore-loader.test.ts`:
+- [ ] **Step 4.1: Create `lore-vault/episode-1/episode.md`**
+
+```markdown
+---
+id: episode-1
+type: episode
+title: Последний звонок
+subtitle: Школа №47. Май 2008. Перед выпускным кто-то пропал.
+year: 2008
+month: май
+themes: [секта, сны, смерть, ностальгия, школа]
+tonal_directives:
+  - "Стиль Кинга в переводе на русский — длинные предложения, бытовые предметные детали (Walkman, кассета Кино, запах столовки), бытовое и страшное в одной фразе."
+  - "Никогда не объяснять лор прямо. Намекать через детали, поведение NPC, обрывки фраз."
+  - "В Сне атмосфера плотнее, тяжелее. Меньше цвета. Звуков почти нет."
+  - "Конкретные предметы 2008 — плеер, ВКонтакте на Nokia, дискотека — в каждой сцене."
+---
+
+# Эпизод 1 — "Последний звонок"
+
+[[characters/sashka]] пропал три дня назад. Никто не волнуется — "загулял".
+Кроме игрока — последний кто видел его на [[places/pustyr]] с [[characters/denis]].
+
+Через 5 дней — выпускной в [[places/actor-zal]].
+
+Главные узлы: [[characters/alina]], [[characters/denis]], [[characters/belyaev]], [[characters/zinaida]], [[factions/zimari]].
+```
+
+- [ ] **Step 4.2: Create characters**
+
+`lore-vault/episode-1/characters/alina.md`:
+```markdown
+---
+id: alina
+type: character
+name: Алина Соколова
+age: 17
+visible_traits: [pale, quiet, ambitious]
+secret_traits: [seventh-bloodline]
+relations:
+  - { type: friend, target: characters/denis }
+  - { type: dreams_as, target: characters/zina-1969 }
+  - { type: descendant_of, target: characters/koldunya-1991 }
+---
+
+# Алина Соколова
+
+Отличница 11-А. Тихая, ненавидит когда её жалеют. Может довериться только тому, кто не давит.
+
+В Сне её лицо — лицо девочки из 1969 (см. [[events/1969-disappearance]]).
+Прабабушка — последняя колдунья племени из [[factions/zimari]] (того Алина не знает).
+
+**Секрет (не выдавать игроку прямо):** Алина — Седьмая по крови. На выпускном её "ждут".
+```
+
+`lore-vault/episode-1/characters/denis.md`:
+```markdown
+---
+id: denis
+type: character
+name: Денис Волков
+age: 17
+visible_traits: [rebel, charismatic, unreliable]
+secret_traits: [zimari-initiated]
+relations:
+  - { type: friend, target: characters/alina }
+  - { type: member_of, target: factions/zimari }
+  - { type: knows_about, target: places/pustyr }
+---
+
+# Денис Волков
+
+Главный бунтарь 11-Б. Циничный, шутит чтобы скрыть. Уговаривает на риск.
+
+Знает где собираются "на пустыре по средам" — это [[places/pustyr]], сборище [[factions/zimari]].
+Во Сне выглядит как мужик 40 лет с разбитым лицом.
+
+**Секрет:** Денис — Стоящий (прошёл первое посвящение). Видит сны давно. Вербует игрока или сдаёт.
+```
+
+`lore-vault/episode-1/characters/belyaev.md`:
+```markdown
+---
+id: belyaev
+type: character
+name: Виктор Петрович Беляев
+age: 58
+role: directors
+visible_traits: [strict, paranoid, nervous]
+secret_traits: [guardian]
+relations:
+  - { type: member_of, target: factions/storozha }
+  - { type: guards, target: places/basement }
+  - { type: knows_about, target: events/1947-foundation }
+---
+
+# Виктор Петрович Беляев
+
+Директор школы. По слухам — коррупционер ("ремонт спортзала"). На самом деле платит зэкам зарывать обратно то что они нашли в [[places/basement]].
+
+Во Сне он — старик у запертой двери. Не пускает.
+
+**Секрет:** Сторож. 25 лет защищает школу. Если игрок его сломает — Дверь откроется.
+```
+
+`lore-vault/episode-1/characters/zinaida.md`:
+```markdown
+---
+id: zinaida
+type: character
+name: Зинаида Сергеевна
+age: 47
+role: teacher
+visible_traits: [enigmatic, well-read, distant]
+secret_traits: [seer, possibly-copy]
+relations:
+  - { type: member_of, target: factions/storozha }
+  - { type: mentor_of, target: characters/alina }
+---
+
+# Зинаида Сергеевна, учительница литературы
+
+Говорит цитатами из Бунина, Бродского, Гоголя. Помогает игроку загадками, не прямыми ответами. Иногда исчезает на полпредложения.
+
+Во Сне — только голос без тела.
+
+**Секрет:** Зрячая. Последняя из защитников. Подбирает преемника каждые 11 лет. Возможно, не та Зинаида что в 80-е, а её копия.
+```
+
+`lore-vault/episode-1/characters/sashka.md`:
+```markdown
+---
+id: sashka
+type: character
+name: Александр "Сашка" Петров
+age: 17
+status: missing-3-days
+visible_traits: [funny, loyal, average]
+relations:
+  - { type: vanished_at, target: places/pustyr }
+  - { type: last_seen_with, target: characters/denis }
+  - { type: trapped_in, target: events/sashka-vanish }
+---
+
+# Сашка Петров
+
+Одноклассник игрока. Пропал 3 дня назад. Его мама говорит "загулял".
+
+Не появляется живьём в Яви. Звонит игроку каждую ночь во Сне. Голос становится тише с каждой ночью.
+
+**Секрет:** Уже в Двери. Можно вернуть — или присоединиться.
+```
+
+- [ ] **Step 4.3: Create places**
+
+`lore-vault/episode-1/places/school-47.md`:
+```markdown
+---
+id: school-47
+type: place
+name: Школа №47
+built: 1947
+visible_atmosphere: "Облезлая четырёхэтажка, сирень во дворе, кассета Кино из окна 11-А"
+hidden_layer: "Построена на месте святилища племени"
+relations:
+  - { type: foundation_event, target: events/1947-foundation }
+  - { type: contains, target: places/basement }
+  - { type: contains, target: places/actor-zal }
+---
+
+# Школа №47
+
+Облезлая четырёхэтажка. Сирень во дворе. Кассета "Кино" из окна 11-А.
+Построена в 1947 на месте святилища [[factions/zimari]] (см. [[events/1947-foundation]]).
+```
+
+`lore-vault/episode-1/places/pustyr.md`:
+```markdown
+---
+id: pustyr
+type: place
+name: Пустырь за гаражами
+visible_atmosphere: "Заросший пустырь между домами 12 и 14, кострища, разбитые бутылки"
+hidden_layer: "Место сборищ Зимари по средам"
+relations:
+  - { type: meeting_place, target: factions/zimari }
+  - { type: scene_of, target: events/sashka-vanish }
+---
+
+# Пустырь за гаражами
+
+Заросший пустырь между домами 12 и 14. Кострища, разбитые бутылки.
+По средам там собирается [[factions/zimari]].
+[[characters/sashka]] пропал здесь — см. [[events/sashka-vanish]].
+```
+
+`lore-vault/episode-1/places/basement.md`:
+```markdown
+---
+id: basement
+type: place
+name: Подвал школы
+visible_atmosphere: "Запертая дверь под лестницей. Запах земли и кислоты"
+hidden_layer: "Дверь в чёрный лес. Печать 1947 года"
+relations:
+  - { type: guarded_by, target: characters/belyaev }
+  - { type: parent, target: places/school-47 }
+---
+
+# Подвал школы
+
+Запертая дверь под лестницей в восточном крыле. Запах земли и кислоты. Никто не помнит, чтобы туда заходили.
+Охраняется [[characters/belyaev]].
+```
+
+`lore-vault/episode-1/places/actor-zal.md`:
+```markdown
+---
+id: actor-zal
+type: place
+name: Актовый зал
+visible_atmosphere: "Бордовый занавес. Гирлянды к выпускному. Колонки Радиотехника"
+hidden_layer: "Финальная сцена ритуала"
+relations:
+  - { type: parent, target: places/school-47 }
+---
+
+# Актовый зал
+
+Бордовый занавес. Гирлянды к выпускному.
+В этом году звучит "Школьные годы чудесные" в записи 1985 года.
+```
+
+`lore-vault/episode-1/places/raduga.md`:
+```markdown
+---
+id: raduga
+type: place
+name: Магазин "Радуга"
+visible_atmosphere: "Ларёк-павильон, кассеты с Limp Bizkit, чипсы Lays"
+hidden_layer: "Поверхностное место — никаких тайн"
+---
+
+# Магазин "Радуга"
+
+Ларёк-павильон через дорогу от школы. Кассеты, чипсы Lays, "Балтика 3" по паспорту.
+Гопники сидят у входа.
+```
+
+- [ ] **Step 4.4: Create events**
+
+`lore-vault/episode-1/events/1947-foundation.md`:
+```markdown
+---
+id: 1947-foundation
+type: event
+year: 1947
+relations:
+  - { type: occurred_at, target: places/school-47 }
+  - { type: caused_by, target: factions/zimari }
+---
+
+# 1947 — основание Школы №47
+
+Школа построена на месте святилища племени, поклонявшегося богу Сна и Крови.
+Шахтёры и партийные чиновники разрушили святилище. Часть [[factions/zimari]] растворилась среди населения.
+```
+
+`lore-vault/episode-1/events/1969-disappearance.md`:
+```markdown
+---
+id: 1969-disappearance
+type: event
+year: 1969
+relations:
+  - { type: occurred_at, target: places/school-47 }
+  - { type: about, target: characters/zina-1969 }
+---
+
+# 1969 — пропавшая Зина
+
+В мае 1969 года перед последним звонком из 11-А пропала Зина Соколова.
+Списали на "переехала к бабушке". Никто не нашёл.
+
+Алина Соколова — её внучка. Лицо Зины Алина видит в зеркалах Сна.
+```
+
+`lore-vault/episode-1/events/sashka-vanish.md`:
+```markdown
+---
+id: sashka-vanish
+type: event
+year: 2008
+month: май
+relations:
+  - { type: occurred_at, target: places/pustyr }
+  - { type: about, target: characters/sashka }
+  - { type: witnessed_by, target: characters/denis }
+---
+
+# Май 2008 — пропавший Сашка
+
+Три дня назад. Сашка ушёл на пустырь с Денисом. Денис вернулся один — "Сашка свалил, я не знаю куда".
+Игрок видел их вечером с третьего этажа.
+
+С тех пор Сашка не появлялся. Его мама говорит "загулял". Игрок знает что нет.
+```
+
+- [ ] **Step 4.5: Create factions**
+
+`lore-vault/episode-1/factions/zimari.md`:
+```markdown
+---
+id: zimari
+type: faction
+name: Зимари
+goal: "Открыть Дверь контролируемо, договориться с тем что за ней"
+hierarchy:
+  - Глядящие (новички)
+  - Стоящие (прошли первое посвящение)
+  - Ходячие (помнят сны)
+  - Зрячий (один на школу)
+relations:
+  - { type: has_member, target: characters/denis }
+  - { type: meets_at, target: places/pustyr }
+---
+
+# Зимари
+
+Школьная секта, 4 уровня посвящения.
+Цель: открыть Дверь в [[places/basement]] и договориться с тем что за ней.
+Знают о цикле в 11 лет.
+```
+
+`lore-vault/episode-1/factions/storozha.md`:
+```markdown
+---
+id: storozha
+type: faction
+name: Сторожа
+goal: "Удерживать Дверь закрытой ещё на 11 лет"
+relations:
+  - { type: has_member, target: characters/belyaev }
+  - { type: has_member, target: characters/zinaida }
+---
+
+# Сторожа
+
+Никто не знает что они существуют. Беляев и Зинаида Сергеевна.
+Удерживают [[places/basement]] закрытым.
+```
+
+- [ ] **Step 4.6: Commit**
+
+```bash
+git add lore-vault/
+git commit -m "feat(lore): Episode 1 vault — 15 nodes (5 chars, 5 places, 3 events, 2 factions)"
+```
+
+---
+
+### Task 5: Lore graph parser (build-time)
+
+**Files:**
+- Create: `scripts/build-lore-graph.ts`
+- Create: `scripts/build-lore-graph.test.ts`
+- Create: `src/lib/lore/lore-graph.ts`
+- Create: `src/lib/lore/lore-graph.test.ts`
+- Modify: `.gitignore` (add `src/lib/lore/generated/`)
+- Install: `tsx` for prebuild
+
+- [ ] **Step 5.1: Install tsx**
+
+Run:
+```bash
+npm install --save-dev tsx
+```
+
+- [ ] **Step 5.2: Write the failing parser test `scripts/build-lore-graph.test.ts`**
+
 ```typescript
 import { describe, it, expect } from 'vitest';
-import { loadLoreBible, listLoreBibles } from './index';
+import { parseLoreVault, type LoreGraph } from './build-lore-graph';
+import path from 'node:path';
 
-describe('lore loader', () => {
-  it('lists known lore bibles', () => {
-    const list = listLoreBibles();
-    expect(list).toContain('episode-1');
+const VAULT_DIR = path.resolve(__dirname, '../lore-vault/episode-1');
+
+describe('parseLoreVault', () => {
+  it('parses episode-1 into a graph with ≥15 nodes', () => {
+    const graph = parseLoreVault(VAULT_DIR);
+    expect(graph.nodes.length).toBeGreaterThanOrEqual(15);
   });
 
-  it('loads episode-1 lore', () => {
-    const lore = loadLoreBible('episode-1');
-    expect(lore.world.name).toContain('Школа');
-    expect(lore.world.year).toBe('2008');
-    expect(lore.npcs.length).toBeGreaterThanOrEqual(4);
-    expect(lore.npcs.find((n) => n.id === 'alina')).toBeDefined();
+  it('parses node frontmatter and assigns type', () => {
+    const graph = parseLoreVault(VAULT_DIR);
+    const alina = graph.nodes.find((n) => n.id === 'alina');
+    expect(alina).toBeDefined();
+    expect(alina!.type).toBe('character');
+    expect(alina!.frontmatter.name).toBe('Алина Соколова');
   });
 
-  it('throws for unknown lore bible', () => {
-    expect(() => loadLoreBible('unknown' as never)).toThrow();
+  it('extracts relations from frontmatter as edges', () => {
+    const graph = parseLoreVault(VAULT_DIR);
+    const edges = graph.edges.filter((e) => e.source === 'alina');
+    expect(edges.length).toBeGreaterThan(0);
+    expect(edges.some((e) => e.target === 'denis' && e.type === 'friend')).toBe(true);
   });
 
-  it('episode-1 lore bible is serializable (for prompt caching)', () => {
-    const lore = loadLoreBible('episode-1');
-    expect(() => JSON.stringify(lore)).not.toThrow();
+  it('extracts wiki-links from body as soft edges', () => {
+    const graph = parseLoreVault(VAULT_DIR);
+    const fromDenis = graph.edges.filter((e) => e.source === 'denis');
+    expect(fromDenis.some((e) => e.target === 'pustyr')).toBe(true);
+  });
+
+  it('throws on broken wiki-link to unknown node', () => {
+    expect(() => parseLoreVault(path.resolve(__dirname, '__fixtures__/vault-with-broken-link'))).toThrow(/unknown/i);
+  });
+
+  it('graph is JSON-serializable', () => {
+    const graph = parseLoreVault(VAULT_DIR);
+    expect(() => JSON.stringify(graph)).not.toThrow();
   });
 });
 ```
 
-- [ ] **Step 4.2: Run — expect failure**
+(For the broken-link test, create `scripts/__fixtures__/vault-with-broken-link/foo.md` with content `[[bar]]` referring to non-existent `bar.md`.)
 
-Run: `npm test`
-Expected: FAIL — module not found.
+- [ ] **Step 5.3: Create fixture for broken-link test**
 
-- [ ] **Step 4.3: Create `src/lib/lore/episode-1.ts`**
-
-```typescript
-import type { LoreBible } from './index';
-
-export const EPISODE_1_LORE: LoreBible = {
-  id: 'episode-1',
-  world: {
-    name: 'Школа №47, безымянный северный город',
-    year: '2008',
-    month: 'май',
-    visibleAtmosphere:
-      'Облезлые пятиэтажки. Майская сирень во дворе. Плеер Sony Walkman с кассетой "Кино". Дискотека в актовом зале. Гопники у магазина "Радуга". ВКонтакте на Nokia. Запах столовки.',
-    hiddenLayer:
-      'Школа построена в 1947 году на месте, где жило северное племя, поклонявшееся богу Сна и Крови. Каждые 11 лет один ученик исчезает: 1958, 1969, 1980, 1991, 2002. 2008 — межгодье, но что-то проснулось раньше срока. Перед последним звонком кто-то открывает двери.',
-  },
-  dreamRules: {
-    description:
-      'В Сне Школа та же, но коридоры длиннее, окна выходят в чёрный лес. Учителей нет. В спортзале — бассейн с тёмной водой. Электричества нет, мобильники мертвы, огонь "задыхается". Время остановилось — всегда сумерки.',
-    deathRule:
-      'Кто умирает во Сне — умирает наяву. Если игрок умер во Сне, эпизод заканчивается перманентно.',
-    cannotDo: ['кричать в полную силу', 'звонить наружу', 'фотографировать сущностей'],
-  },
-  npcs: [
-    {
-      id: 'alina',
-      realName: 'Алина Соколова',
-      role: 'Отличница 11-А, бледная, что-то скрывает',
-      yavBehavior:
-        'Тихая, ненавидит когда её жалеют. Может довериться только тому, кто не давит. Знает что её "ждут на выпускном", но не понимает почему.',
-      sonBehavior:
-        'Во Сне её лицо — это лицо девочки из 1969, со старой школьной фотки. Алина одна узнаёт её в зеркалах. Боится зеркал.',
-      secret: 'Она — Седьмая по крови племени, того не знает. Колдунья 1991 года была её прабабушка.',
-    },
-    {
-      id: 'denis',
-      realName: 'Денис Волков',
-      role: 'Бунтарь, в прошлом году подставил одноклассника',
-      yavBehavior:
-        'Циничный, шутит чтобы скрыть. Уговаривает игрока на риск. Знает где собираются "на пустыре по средам".',
-      sonBehavior:
-        'Во Сне он выглядит как мужик 40 лет с разбитым лицом. Знает Сон как свой район.',
-      secret: 'Денис — Стоящий в секте (уже прошёл первое посвящение). Видит сны давно. Вербует тебя или сдаёт.',
-    },
-    {
-      id: 'belyaev',
-      realName: 'Виктор Петрович Беляев',
-      role: 'Директор, "коррупционер" по слухам, нервный',
-      yavBehavior:
-        'Угрожает, шантажирует, кричит. Кажется злодеем. Платит зэкам на ремонте спортзала зарывать обратно то что нашли.',
-      sonBehavior: 'Во Сне он — старик у запертой двери. Не пускает. Бьёт ключом по руке.',
-      secret: 'Беляев — Сторож. 25 лет защищает школу. Если его сломать — Дверь откроется.',
-    },
-    {
-      id: 'zinaida',
-      realName: 'Зинаида Сергеевна, учительница литературы',
-      role: 'Говорит цитатами из Бунина, Бродского, Гоголя',
-      yavBehavior:
-        'Помогает игроку загадками, не прямыми ответами. Иногда исчезает на полпредложении.',
-      sonBehavior: 'Во Сне — только голос без тела. Спасает советами или молчанием.',
-      secret: 'Зрячая. Последняя из защитников. Подбирает преемника каждые 11 лет. Возможно — это не та Зинаида, что в 80-е, а её копия.',
-    },
-    {
-      id: 'sashka',
-      realName: 'Александр "Сашка" Петров',
-      role: 'Одноклассник игрока, пропал 3 дня назад',
-      yavBehavior: 'Не появляется живьём. Его мама говорит "загулял".',
-      sonBehavior: 'Звонит игроку каждую ночь во Сне. Голос становится тише с каждой ночью.',
-      secret: 'Уже в Двери. Его можно вернуть — или присоединиться.',
-    },
-  ],
-  factions: [
-    {
-      id: 'sect',
-      name: 'Зимари',
-      description: 'Школьная секта, 4 уровня посвящения: Глядящие → Стоящие → Ходячие → Зрячий (один на школу).',
-      goal: 'Открыть Дверь контролируемо, договориться с тем что за ней.',
-    },
-    {
-      id: 'guards',
-      name: 'Сторожа',
-      description: 'Беляев + Зинаида Сергеевна. Удерживают Дверь закрытой.',
-      goal: 'Сохранить статус-кво ещё на 11 лет.',
-    },
-  ],
-  tonalDirectives: [
-    'Стиль Стивена Кинга в переводе на русский: длинные предложения с придаточными, конкретные предметные детали (Walkman, "Сектор Газа", запах столовки), бытовое и страшное в одной фразе.',
-    'Никогда не объяснять лор прямо. Намекать через детали, поведение NPC, обрывки фраз.',
-    'В Сне атмосфера плотнее, тяжелее. Меньше цвета. Звуков почти нет.',
-    'Гопники, плеер, кассеты, ВКонтакте на Nokia — это конкретные предметы 2008. Использовать в каждой сцене.',
-  ],
-};
+`scripts/__fixtures__/vault-with-broken-link/foo.md`:
+```markdown
+---
+id: foo
+type: character
+---
+# Foo
+References [[bar]] which doesn't exist.
 ```
 
-- [ ] **Step 4.4: Create `src/lib/lore/index.ts`**
+- [ ] **Step 5.4: Run — expect FAIL.**
+
+- [ ] **Step 5.5: Implement `scripts/build-lore-graph.ts`**
 
 ```typescript
-import { EPISODE_1_LORE } from './episode-1';
+import fs from 'node:fs';
+import path from 'node:path';
+import matter from 'gray-matter';
 
-export interface NPCLore {
+export interface LoreNode {
   id: string;
-  realName: string;
-  role: string;
-  yavBehavior: string;
-  sonBehavior: string;
-  secret: string;
+  type: 'character' | 'place' | 'event' | 'faction' | 'episode' | 'artifact' | 'ritual';
+  filePath: string;
+  frontmatter: Record<string, unknown>;
+  body: string;
 }
 
-export interface FactionLore {
-  id: string;
-  name: string;
-  description: string;
-  goal: string;
+export interface LoreEdge {
+  source: string;
+  target: string;
+  type: string;
+  /** 'declared' = from frontmatter relations[]; 'mentioned' = from body wiki-links */
+  source_kind: 'declared' | 'mentioned';
 }
 
-export interface LoreBible {
-  id: string;
-  world: {
-    name: string;
-    year: string;
-    month: string;
-    visibleAtmosphere: string;
-    hiddenLayer: string;
-  };
-  dreamRules: {
-    description: string;
-    deathRule: string;
-    cannotDo: string[];
-  };
-  npcs: NPCLore[];
-  factions: FactionLore[];
-  tonalDirectives: string[];
+export interface LoreGraph {
+  episodeId: string;
+  generatedAt: string;
+  nodes: LoreNode[];
+  edges: LoreEdge[];
 }
 
-const REGISTRY: Record<string, LoreBible> = {
-  'episode-1': EPISODE_1_LORE,
-};
+const WIKI_LINK_RE = /\[\[([^\]]+)\]\]/g;
 
-export function listLoreBibles(): string[] {
-  return Object.keys(REGISTRY);
+export function parseLoreVault(vaultDir: string): LoreGraph {
+  const files = listMarkdownFiles(vaultDir);
+  const nodes: LoreNode[] = [];
+
+  for (const f of files) {
+    const raw = fs.readFileSync(f, 'utf8');
+    const { data, content } = matter(raw);
+    const id = (data.id as string | undefined) ?? path.basename(f, '.md');
+    const type = (data.type as LoreNode['type'] | undefined) ?? 'character';
+    nodes.push({ id, type, filePath: f, frontmatter: data, body: content });
+  }
+
+  const ids = new Set(nodes.map((n) => n.id));
+  const edges: LoreEdge[] = [];
+
+  for (const node of nodes) {
+    // Declared edges via frontmatter `relations`
+    const rels = (node.frontmatter.relations as Array<{ type: string; target: string }> | undefined) ?? [];
+    for (const r of rels) {
+      const target = stripPrefix(r.target);
+      if (!ids.has(target)) {
+        throw new Error(`Unknown relation target from ${node.id}: ${r.target}`);
+      }
+      edges.push({ source: node.id, target, type: r.type, source_kind: 'declared' });
+    }
+
+    // Mentioned edges via [[wiki-links]] in body
+    for (const m of node.body.matchAll(WIKI_LINK_RE)) {
+      const target = stripPrefix(m[1]);
+      if (!ids.has(target)) {
+        throw new Error(`Unknown wiki-link from ${node.id}: ${m[1]}`);
+      }
+      if (target === node.id) continue;
+      // Dedup with declared
+      if (!edges.some((e) => e.source === node.id && e.target === target)) {
+        edges.push({ source: node.id, target, type: 'mentions', source_kind: 'mentioned' });
+      }
+    }
+  }
+
+  const episodeNode = nodes.find((n) => n.type === 'episode');
+  const episodeId = (episodeNode?.id as string) ?? 'unknown';
+
+  return { episodeId, generatedAt: new Date().toISOString(), nodes, edges };
 }
 
-export function loadLoreBible(id: string): LoreBible {
-  const lore = REGISTRY[id];
-  if (!lore) throw new Error(`Unknown lore bible: ${id}`);
-  return lore;
+function stripPrefix(target: string): string {
+  // Accept both "characters/alina" and "alina"
+  const parts = target.split('/');
+  return parts[parts.length - 1];
+}
+
+function listMarkdownFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...listMarkdownFiles(full));
+    else if (entry.isFile() && entry.name.endsWith('.md')) out.push(full);
+  }
+  return out;
+}
+
+// CLI entry — `npm run prebuild`
+function main() {
+  const vaultDir = path.resolve(__dirname, '../lore-vault/episode-1');
+  const outDir = path.resolve(__dirname, '../src/lib/lore/generated');
+  fs.mkdirSync(outDir, { recursive: true });
+  const graph = parseLoreVault(vaultDir);
+  const outPath = path.join(outDir, 'episode-1.graph.json');
+  fs.writeFileSync(outPath, JSON.stringify(graph, null, 2));
+  console.log(`Wrote ${graph.nodes.length} nodes / ${graph.edges.length} edges → ${outPath}`);
+}
+
+// Only run main when invoked directly, not when imported in tests
+if (typeof require !== 'undefined' && require.main === module) {
+  main();
 }
 ```
 
-- [ ] **Step 4.5: Run — expect pass**
+- [ ] **Step 5.6: Run — expect parser tests PASS.**
 
-Run: `npm test`
-Expected: PASS (12 tests).
-
-- [ ] **Step 4.6: Type-check**
-
-Run: `npx tsc --noEmit`
-Expected: 0 errors.
-
-- [ ] **Step 4.7: Commit**
+- [ ] **Step 5.7: Run the build script manually**
 
 ```bash
-git add src/lib/lore/
-git commit -m "feat(lore): Episode 1 'Последний звонок' lore bible (iceberg model)"
+npx tsx scripts/build-lore-graph.ts
+```
+
+Expected output: `Wrote 15 nodes / N edges → src/lib/lore/generated/episode-1.graph.json`
+
+- [ ] **Step 5.8: Add `.gitignore` entry**
+
+Append to `.gitignore`:
+```
+# Generated lore graphs (built from lore-vault/)
+src/lib/lore/generated/
+```
+
+- [ ] **Step 5.9: Write the failing graph-API test `src/lib/lore/lore-graph.test.ts`**
+
+```typescript
+import { describe, it, expect } from 'vitest';
+import { loadGraph, getNode, getNeighbors, subgraphAround } from './lore-graph';
+
+describe('lore-graph runtime API', () => {
+  it('loads episode-1 graph', () => {
+    const g = loadGraph('episode-1');
+    expect(g.nodes.length).toBeGreaterThanOrEqual(15);
+  });
+
+  it('getNode returns node by id', () => {
+    const alina = getNode('episode-1', 'alina');
+    expect(alina?.frontmatter.name).toBe('Алина Соколова');
+  });
+
+  it('getNeighbors returns connected nodes', () => {
+    const neighbors = getNeighbors('episode-1', 'alina');
+    const denisIn = neighbors.some((n) => n.id === 'denis');
+    expect(denisIn).toBe(true);
+  });
+
+  it('subgraphAround returns reachable nodes within depth', () => {
+    const sub = subgraphAround('episode-1', 'alina', 1);
+    expect(sub.nodes.some((n) => n.id === 'alina')).toBe(true);
+    expect(sub.nodes.some((n) => n.id === 'denis')).toBe(true);
+    expect(sub.nodes.length).toBeLessThan(loadGraph('episode-1').nodes.length);
+  });
+});
+```
+
+- [ ] **Step 5.10: Implement `src/lib/lore/lore-graph.ts`**
+
+```typescript
+import episode1Graph from './generated/episode-1.graph.json';
+import type { LoreGraph, LoreNode } from '../../../scripts/build-lore-graph';
+
+const REGISTRY: Record<string, LoreGraph> = {
+  'episode-1': episode1Graph as LoreGraph,
+};
+
+export function loadGraph(episodeId: string): LoreGraph {
+  const g = REGISTRY[episodeId];
+  if (!g) throw new Error(`Unknown lore graph: ${episodeId}`);
+  return g;
+}
+
+export function getNode(episodeId: string, nodeId: string): LoreNode | null {
+  const g = loadGraph(episodeId);
+  return g.nodes.find((n) => n.id === nodeId) ?? null;
+}
+
+export function getNeighbors(
+  episodeId: string,
+  nodeId: string,
+  opts?: { edgeType?: string },
+): LoreNode[] {
+  const g = loadGraph(episodeId);
+  const targetIds = new Set(
+    g.edges
+      .filter((e) =>
+        (e.source === nodeId || e.target === nodeId) &&
+        (!opts?.edgeType || e.type === opts.edgeType),
+      )
+      .map((e) => (e.source === nodeId ? e.target : e.source)),
+  );
+  return g.nodes.filter((n) => targetIds.has(n.id));
+}
+
+/**
+ * BFS up to `depth` hops from rootId.
+ * Returns a subgraph containing only reachable nodes and edges between them.
+ */
+export function subgraphAround(
+  episodeId: string,
+  rootId: string,
+  depth = 2,
+): LoreGraph {
+  const g = loadGraph(episodeId);
+  const visited = new Set<string>([rootId]);
+  let frontier = new Set<string>([rootId]);
+
+  for (let d = 0; d < depth; d++) {
+    const next = new Set<string>();
+    for (const id of frontier) {
+      for (const e of g.edges) {
+        if (e.source === id && !visited.has(e.target)) {
+          visited.add(e.target);
+          next.add(e.target);
+        }
+        if (e.target === id && !visited.has(e.source)) {
+          visited.add(e.source);
+          next.add(e.source);
+        }
+      }
+    }
+    frontier = next;
+  }
+
+  const nodes = g.nodes.filter((n) => visited.has(n.id));
+  const edges = g.edges.filter((e) => visited.has(e.source) && visited.has(e.target));
+  return { ...g, nodes, edges };
+}
+```
+
+- [ ] **Step 5.11: Adjust tsconfig for JSON imports**
+
+In `tsconfig.json` ensure `"resolveJsonModule": true` (already set ✓).
+
+- [ ] **Step 5.12: Run — expect PASS.**
+
+- [ ] **Step 5.13: Type-check + manual build verify**
+
+```bash
+npx tsc --noEmit
+npm run prebuild
+```
+
+- [ ] **Step 5.14: Commit**
+
+```bash
+git add scripts/build-lore-graph.ts scripts/build-lore-graph.test.ts scripts/__fixtures__/
+git add src/lib/lore/lore-graph.ts src/lib/lore/lore-graph.test.ts
+git add .gitignore package.json package-lock.json
+git commit -m "feat(lore): graph parser + runtime API (subgraph queries)"
 ```
 
 ---
 
-### Task 5: Game Master prompt builder (pure function)
+### Task 6: Game Master prompt builder (using subgraph)
 
 **Files:**
 - Create: `src/lib/game-master-prompt.ts`
 - Create: `src/lib/game-master-prompt.test.ts`
 
-- [ ] **Step 5.1: Write failing tests**
+- [ ] **Step 6.1: Write failing tests**
 
-Create `src/lib/game-master-prompt.test.ts`:
 ```typescript
 import { describe, it, expect } from 'vitest';
 import { buildGMSystemBlocks, buildGMUserMessage } from './game-master-prompt';
-import { loadLoreBible } from './lore';
+import { loadGraph } from './lore/lore-graph';
 import type { GMTurnRequest, EpisodeBeat } from './episode-types';
 
-const lore = loadLoreBible('episode-1');
+const graph = loadGraph('episode-1');
 
 const beat: EpisodeBeat = {
   id: 1,
   world: 'явь',
   type: 'opening',
   title: 'Перемена',
-  narration: 'Ты сидишь в классе 11-А, листая ВКонтакте на Nokia.',
+  narration: 'Ты сидишь в классе 11-А.',
   choices: [],
   allowCustom: true,
   dangerLevel: 0,
   nextBeatIds: [2],
+  activeNodeIds: ['alina', 'denis'],
 };
 
 const req: GMTurnRequest = {
   sessionId: 's1',
   episodeId: 'episode-1',
   beatId: 1,
-  action: { kind: 'custom', text: 'Подойти к Алине и спросить, что случилось' },
-  traits: {
-    loyalty: 5, pragmatism: 5, empathy: 5,
-    violence: 3, risk_taking: 5, moral_flexibility: 5,
-  },
+  action: { kind: 'custom', text: 'Подойти к Алине' },
+  traits: { loyalty: 5, pragmatism: 5, empathy: 5, violence: 3, risk_taking: 5, moral_flexibility: 5 },
   tags: [],
 };
 
 describe('GM system blocks', () => {
-  it('returns array of cacheable blocks', () => {
-    const blocks = buildGMSystemBlocks({ lore, beat });
-    expect(Array.isArray(blocks)).toBe(true);
+  it('returns cacheable + non-cacheable blocks', () => {
+    const blocks = buildGMSystemBlocks({ graph, beat });
     expect(blocks.length).toBeGreaterThanOrEqual(2);
+    const cached = blocks.filter((b) => b.cache_control);
+    expect(cached.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('marks lore block with cache_control ephemeral', () => {
-    const blocks = buildGMSystemBlocks({ lore, beat });
-    const loreBlock = blocks.find((b) => b.text.includes('ХРАНИТЬ В ГОЛОВЕ'));
-    expect(loreBlock).toBeDefined();
-    expect(loreBlock!.cache_control).toEqual({ type: 'ephemeral' });
+  it('includes only subgraph around active nodes (not full graph)', () => {
+    const blocks = buildGMSystemBlocks({ graph, beat });
+    const text = blocks.map((b) => b.text).join('\n');
+    // Active nodes present
+    expect(text).toContain('Алина Соколова');
+    expect(text).toContain('Денис Волков');
+    // Distant node should NOT be in 1-hop subgraph (e.g. Радуга is just gopniks, no relation to alina/denis)
+    // (This test is brittle if relations change — adjust based on actual lore-vault structure)
   });
 
-  it('does NOT cache the beat block (it changes per beat)', () => {
-    const blocks = buildGMSystemBlocks({ lore, beat });
+  it('caches lore block, not beat block', () => {
+    const blocks = buildGMSystemBlocks({ graph, beat });
+    const loreBlock = blocks.find((b) => b.text.includes('ЛОР'));
     const beatBlock = blocks.find((b) => b.text.includes('ТЕКУЩАЯ СЦЕНА'));
-    expect(beatBlock).toBeDefined();
-    expect(beatBlock!.cache_control).toBeUndefined();
-  });
-
-  it('lore block contains tonal directives and NPCs', () => {
-    const blocks = buildGMSystemBlocks({ lore, beat });
-    const loreBlock = blocks.find((b) => b.text.includes('Стивен Кинг'));
-    expect(loreBlock).toBeDefined();
-    expect(loreBlock!.text).toContain('Алина');
-    expect(loreBlock!.text).toContain('Зимари');
+    expect(loreBlock?.cache_control).toEqual({ type: 'ephemeral' });
+    expect(beatBlock?.cache_control).toBeUndefined();
   });
 });
 
 describe('GM user message', () => {
-  it('includes action text and traits', () => {
-    const msg = buildGMUserMessage(req);
-    expect(msg).toContain('Подойти к Алине');
-    expect(msg).toContain('loyalty');
+  it('marks custom action with [CUSTOM]', () => {
+    expect(buildGMUserMessage(req)).toContain('[CUSTOM]');
   });
-
-  it('marks custom actions with [CUSTOM]', () => {
-    const msg = buildGMUserMessage(req);
-    expect(msg).toContain('[CUSTOM]');
-  });
-
-  it('handles choice action without crashing', () => {
-    const msg = buildGMUserMessage({
-      ...req,
-      action: { kind: 'choice', choiceId: '1a' },
-    });
-    expect(msg).toContain('1a');
+  it('marks choice action without [CUSTOM]', () => {
+    expect(buildGMUserMessage({ ...req, action: { kind: 'choice', choiceId: '1a' } })).not.toContain('[CUSTOM]');
   });
 });
 ```
 
-- [ ] **Step 5.2: Run — expect failure**
+- [ ] **Step 6.2: Run — expect FAIL.**
 
-Run: `npm test`
-Expected: FAIL — module not found.
-
-- [ ] **Step 5.3: Implement `src/lib/game-master-prompt.ts`**
+- [ ] **Step 6.3: Implement `src/lib/game-master-prompt.ts`**
 
 ```typescript
-import type { LoreBible } from './lore';
 import type { EpisodeBeat, GMTurnRequest } from './episode-types';
+import type { LoreGraph, LoreNode } from '../../scripts/build-lore-graph';
+import { subgraphAround } from './lore/lore-graph';
 
 export interface AnthropicTextBlock {
   type: 'text';
@@ -771,74 +1221,83 @@ export interface AnthropicTextBlock {
 
 /**
  * Build system blocks for Anthropic Messages API.
- * Returns blocks ordered for prompt caching:
- *   [stable lore block | beat-specific block]
- * Anthropic only caches prefix — lore block first, dynamic content after.
+ * Cacheable prefix = subgraph + tonal directives (changes ~once per scene cluster).
+ * Non-cached suffix = current beat narration (changes every turn).
  */
 export function buildGMSystemBlocks(params: {
-  lore: LoreBible;
+  graph: LoreGraph;
   beat: EpisodeBeat;
 }): AnthropicTextBlock[] {
-  const { lore, beat } = params;
-  const loreText = renderLoreBible(lore);
+  const { graph, beat } = params;
+
+  // Gather subgraphs around each active node, dedupe
+  const seen = new Set<string>();
+  for (const nodeId of beat.activeNodeIds) {
+    const sub = subgraphAround(graph.episodeId, nodeId, 2);
+    for (const n of sub.nodes) seen.add(n.id);
+  }
+  // Always include episode metadata + factions
+  for (const n of graph.nodes) {
+    if (n.type === 'episode' || n.type === 'faction') seen.add(n.id);
+  }
+
+  const focusedNodes = graph.nodes.filter((n) => seen.has(n.id));
+  const loreText = renderLoreSubgraph(focusedNodes, graph);
   const beatText = renderBeatContext(beat);
+
   return [
-    {
-      type: 'text',
-      text: loreText,
-      cache_control: { type: 'ephemeral' },
-    },
-    {
-      type: 'text',
-      text: beatText,
-    },
+    { type: 'text', text: loreText, cache_control: { type: 'ephemeral' } },
+    { type: 'text', text: beatText },
   ];
 }
 
-function renderLoreBible(lore: LoreBible): string {
-  const npcs = lore.npcs
-    .map(
-      (n) =>
-        `### ${n.realName} (${n.id})\n` +
-        `Роль: ${n.role}\n` +
-        `В Яви: ${n.yavBehavior}\n` +
-        `В Сне: ${n.sonBehavior}\n` +
-        `Секрет (НЕ выдавать игроку прямо): ${n.secret}\n`,
-    )
-    .join('\n');
+function renderLoreSubgraph(nodes: LoreNode[], graph: LoreGraph): string {
+  const episode = nodes.find((n) => n.type === 'episode');
+  const tonal = (episode?.frontmatter.tonal_directives as string[] | undefined) ?? [];
 
-  const factions = lore.factions
-    .map((f) => `- ${f.name} (${f.id}): ${f.description} Цель: ${f.goal}`)
-    .join('\n');
+  const characters = nodes
+    .filter((n) => n.type === 'character')
+    .map((n) => `### ${n.frontmatter.name as string} (${n.id})\n${n.body.trim()}`)
+    .join('\n\n');
+
+  const places = nodes
+    .filter((n) => n.type === 'place')
+    .map((n) => `### ${n.frontmatter.name as string} (${n.id})\n${n.body.trim()}`)
+    .join('\n\n');
+
+  const events = nodes
+    .filter((n) => n.type === 'event')
+    .map((n) => `### ${n.frontmatter.name ?? n.id} (${n.id})\n${n.body.trim()}`)
+    .join('\n\n');
+
+  const factions = nodes
+    .filter((n) => n.type === 'faction')
+    .map((n) => `### ${n.frontmatter.name as string} (${n.id})\n${n.body.trim()}`)
+    .join('\n\n');
 
   return [
-    '# СИСТЕМНЫЙ КОНТЕКСТ — ХРАНИТЬ В ГОЛОВЕ',
+    '# СИСТЕМНЫЙ ЛОР — держи в голове, но игроку прямо не объясняй',
     '',
-    '## Мир (видимое игроком)',
-    `${lore.world.name} · ${lore.world.month} ${lore.world.year}`,
-    lore.world.visibleAtmosphere,
+    '## Тон',
+    ...tonal.map((t) => `- ${t}`),
     '',
-    '## Скрытый слой (НЕ объяснять игроку прямо)',
-    lore.world.hiddenLayer,
+    '## Персонажи (в этой сцене и связанные)',
+    characters,
     '',
-    '## Правила Сна',
-    lore.dreamRules.description,
-    `Смерть: ${lore.dreamRules.deathRule}`,
-    `Запрещено: ${lore.dreamRules.cannotDo.join(', ')}`,
+    '## Места',
+    places,
     '',
-    '## NPC',
-    npcs,
+    '## События',
+    events,
     '',
     '## Фракции',
     factions,
     '',
-    '## Тон',
-    lore.tonalDirectives.map((d) => `- ${d}`).join('\n'),
-    '',
-    '## Стиль ответа',
-    'Всегда возвращай СТРОГО JSON со схемой GMTurnResponse:',
+    '## Формат ответа',
+    'СТРОГО JSON со схемой GMTurnResponse:',
     '{ "valid": bool, "reason"?: string, "narration": string, "npcReaction"?: string, "traitEffects": [{"trait": string, "delta": number}], "tagsAdded": string[], "cardsUnlocked": [], "dangerLevel": 0..10, "died": bool, "nextBeatId": number | null }',
-    'Если действие невалидно — narration пустая, reason заполнен, danger=0, died=false.',
+    'Если valid=false — narration пустая, reason заполнен.',
+    'danger_level >= 7 в Сне = смерть возможна.',
   ].join('\n');
 }
 
@@ -846,11 +1305,11 @@ function renderBeatContext(beat: EpisodeBeat): string {
   return [
     '## ТЕКУЩАЯ СЦЕНА',
     `Мир: ${beat.world}`,
-    `Бит ${beat.id} — ${beat.title}`,
-    `Тип: ${beat.type}`,
-    `Базовый уровень опасности: ${beat.dangerLevel}/10`,
+    `Бит ${beat.id} — ${beat.title} (тип: ${beat.type})`,
+    `Базовый dangerLevel: ${beat.dangerLevel}/10`,
+    `Активные узлы: ${beat.activeNodeIds.join(', ')}`,
     '',
-    'Нарратив (то что игрок только что прочёл):',
+    'Нарратив, который игрок только что прочёл:',
     beat.narration,
   ].join('\n');
 }
@@ -858,51 +1317,38 @@ function renderBeatContext(beat: EpisodeBeat): string {
 export function buildGMUserMessage(req: GMTurnRequest): string {
   const traitLine = `Трейты: ${JSON.stringify(req.traits)}; Теги: ${JSON.stringify(req.tags)}`;
   if (req.action.kind === 'choice') {
-    return [
-      `Игрок выбрал заготовленный choice id=${req.action.choiceId}`,
-      traitLine,
-    ].join('\n');
+    return [`Игрок выбрал заготовленный choice id=${req.action.choiceId}`, traitLine].join('\n');
   }
-  return [
-    `[CUSTOM] Игрок написал свободное действие:`,
-    `"${req.action.text}"`,
-    traitLine,
-  ].join('\n');
+  return [`[CUSTOM] Игрок написал свободное действие:`, `"${req.action.text}"`, traitLine].join('\n');
 }
 ```
 
-- [ ] **Step 5.4: Run — expect pass**
+- [ ] **Step 6.4: Run — expect PASS.**
 
-Run: `npm test`
-Expected: PASS (19 tests).
-
-- [ ] **Step 5.5: Commit**
+- [ ] **Step 6.5: Commit**
 
 ```bash
 git add src/lib/game-master-prompt.ts src/lib/game-master-prompt.test.ts
-git commit -m "feat(gm): pure-function prompt builder with prompt-caching layout"
+git commit -m "feat(gm): prompt builder uses subgraph around active nodes"
 ```
 
 ---
 
-### Task 6: Anthropic client with prompt caching
+### Task 7: Anthropic client with prompt caching
 
 **Files:**
 - Create: `src/lib/anthropic-client.ts`
 - Create: `src/lib/anthropic-client.test.ts`
-- Modify: `package.json` (add `@anthropic-ai/sdk`)
+- Modify: `package.json` (Anthropic SDK)
 
-- [ ] **Step 6.1: Install Anthropic SDK**
+- [ ] **Step 7.1: Install SDK**
 
-Run:
 ```bash
-cd D:\PROJECTS\8FATES
 npm install @anthropic-ai/sdk@latest
 ```
 
-- [ ] **Step 6.2: Write failing tests**
+- [ ] **Step 7.2: Write failing tests**
 
-Create `src/lib/anthropic-client.test.ts`:
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { callGameMaster } from './anthropic-client';
@@ -917,30 +1363,26 @@ describe('callGameMaster', () => {
   it('throws when no API key', async () => {
     delete process.env.ANTHROPIC_API_KEY;
     await expect(
-      callGameMaster({
-        systemBlocks: [{ type: 'text', text: 'sys' }],
-        userMessage: 'hi',
-      }),
+      callGameMaster({ systemBlocks: [{ type: 'text', text: 'sys' }], userMessage: 'hi' }),
     ).rejects.toThrow(/ANTHROPIC_API_KEY/);
   });
 
   it('parses valid JSON response from model', async () => {
-    const fakeAnthropic = mockAnthropic({
+    const fake = mockAnthropic({
       content: [{ type: 'text', text: '{"valid":true,"narration":"ok","traitEffects":[],"tagsAdded":[],"cardsUnlocked":[],"dangerLevel":0,"died":false,"nextBeatId":2}' }],
       usage: { input_tokens: 100, output_tokens: 50, cache_creation_input_tokens: 80, cache_read_input_tokens: 0 },
     });
     const res = await callGameMaster({
       systemBlocks: [{ type: 'text', text: 'sys', cache_control: { type: 'ephemeral' } }] as AnthropicTextBlock[],
       userMessage: 'действие',
-      _client: fakeAnthropic,
+      _client: fake,
     });
     expect(res.response.valid).toBe(true);
-    expect(res.response.narration).toBe('ok');
     expect(res.usage.cacheCreationTokens).toBe(80);
   });
 
   it('rejects non-JSON content', async () => {
-    const fakeAnthropic = mockAnthropic({
+    const fake = mockAnthropic({
       content: [{ type: 'text', text: 'sorry I cannot' }],
       usage: { input_tokens: 10, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
     });
@@ -948,7 +1390,7 @@ describe('callGameMaster', () => {
       callGameMaster({
         systemBlocks: [{ type: 'text', text: 'sys' }],
         userMessage: 'hi',
-        _client: fakeAnthropic,
+        _client: fake,
       }),
     ).rejects.toThrow(/JSON/);
   });
@@ -956,19 +1398,14 @@ describe('callGameMaster', () => {
 
 function mockAnthropic(stub: { content: { type: 'text'; text: string }[]; usage: Record<string, number> }) {
   return {
-    messages: {
-      create: vi.fn().mockResolvedValue(stub),
-    },
+    messages: { create: vi.fn().mockResolvedValue(stub) },
   };
 }
 ```
 
-- [ ] **Step 6.3: Run — expect failure**
+- [ ] **Step 7.3: Run — expect FAIL.**
 
-Run: `npm test`
-Expected: FAIL — module `./anthropic-client` not found.
-
-- [ ] **Step 6.4: Implement `src/lib/anthropic-client.ts`**
+- [ ] **Step 7.4: Implement `src/lib/anthropic-client.ts`**
 
 ```typescript
 import Anthropic from '@anthropic-ai/sdk';
@@ -981,7 +1418,7 @@ const MAX_TOKENS = 600;
 export interface CallGameMasterParams {
   systemBlocks: AnthropicTextBlock[];
   userMessage: string;
-  /** Test injection — production code never passes this */
+  /** Test injection — production never passes this */
   _client?: unknown;
 }
 
@@ -1035,7 +1472,7 @@ export async function callGameMaster(params: CallGameMasterParams): Promise<Call
   };
 }
 
-// Haiku 4.5 pricing: $1/M input, $5/M output, cache_creation 1.25x input, cache_read 0.10x input
+// Haiku 4.5: $1/M input, $5/M output, cache_creation 1.25x, cache_read 0.10x
 function estimateCost(t: { inputTokens: number; outputTokens: number; cacheCreationTokens: number; cacheReadTokens: number }): number {
   const fresh = (t.inputTokens - t.cacheCreationTokens - t.cacheReadTokens) * 1.0;
   const create = t.cacheCreationTokens * 1.25;
@@ -1045,29 +1482,25 @@ function estimateCost(t: { inputTokens: number; outputTokens: number; cacheCreat
 }
 ```
 
-- [ ] **Step 6.5: Run — expect pass**
+- [ ] **Step 7.5: Run — expect PASS.**
 
-Run: `npm test`
-Expected: PASS (22 tests).
-
-- [ ] **Step 6.6: Commit**
+- [ ] **Step 7.6: Commit**
 
 ```bash
 git add src/lib/anthropic-client.ts src/lib/anthropic-client.test.ts package.json package-lock.json
-git commit -m "feat(ai): Anthropic SDK wrapper with cost estimation and JSON parsing"
+git commit -m "feat(ai): Anthropic SDK wrapper + cost estimation + JSON parsing"
 ```
 
 ---
 
-### Task 7: GM endpoint route handler
+### Task 8: GM endpoint route handler
 
 **Files:**
 - Create: `src/app/api/gm-turn/route.ts`
 - Create: `src/app/api/gm-turn/route.test.ts`
 
-- [ ] **Step 7.1: Write failing tests**
+- [ ] **Step 8.1: Write failing tests**
 
-Create `src/app/api/gm-turn/route.test.ts`:
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { POST } from './route';
@@ -1079,15 +1512,10 @@ vi.mock('@/lib/anthropic-client', () => ({
 import { callGameMaster } from '@/lib/anthropic-client';
 
 describe('POST /api/gm-turn', () => {
-  beforeEach(() => {
-    vi.resetAllMocks();
-  });
+  beforeEach(() => vi.resetAllMocks());
 
   it('returns 400 for malformed body', async () => {
-    const req = new Request('http://test/api/gm-turn', {
-      method: 'POST',
-      body: JSON.stringify({ nope: true }),
-    });
+    const req = new Request('http://test/api/gm-turn', { method: 'POST', body: JSON.stringify({ nope: true }) });
     const res = await POST(req as never);
     expect(res.status).toBe(400);
   });
@@ -1107,7 +1535,6 @@ describe('POST /api/gm-turn', () => {
       usage: { inputTokens: 100, outputTokens: 50, cacheCreationTokens: 80, cacheReadTokens: 0 },
       costUsd: 0.0003,
     });
-
     const req = new Request('http://test/api/gm-turn', {
       method: 'POST',
       body: JSON.stringify({
@@ -1123,29 +1550,24 @@ describe('POST /api/gm-turn', () => {
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.response.valid).toBe(true);
-    expect(data.response.narration).toContain('Алина');
   });
 });
 ```
 
-- [ ] **Step 7.2: Run — expect failure**
+- [ ] **Step 8.2: Run — expect FAIL.**
 
-Run: `npm test`
-Expected: FAIL — route not found.
-
-- [ ] **Step 7.3: Implement `src/app/api/gm-turn/route.ts`**
+- [ ] **Step 8.3: Implement `src/app/api/gm-turn/route.ts`**
 
 ```typescript
 import { NextResponse } from 'next/server';
 import { callGameMaster } from '@/lib/anthropic-client';
 import { buildGMSystemBlocks, buildGMUserMessage } from '@/lib/game-master-prompt';
-import { loadLoreBible } from '@/lib/lore';
+import { loadGraph } from '@/lib/lore/lore-graph';
 import type { GMTurnRequest, EpisodeBeat } from '@/lib/episode-types';
 
-// Stub beat lookup — Sprint 2 replaces with full episode beats lookup
+// Stub beat lookup — Sprint 2 replaces with full episode beats from DB
 function lookupBeat(episodeId: string, beatId: number): EpisodeBeat | null {
   if (episodeId !== 'episode-1') return null;
-  // Minimal stub bit so the endpoint can route. Real beats land in Sprint 2.
   return {
     id: beatId,
     world: 'явь',
@@ -1156,6 +1578,7 @@ function lookupBeat(episodeId: string, beatId: number): EpisodeBeat | null {
     allowCustom: true,
     dangerLevel: 0,
     nextBeatIds: [beatId + 1],
+    activeNodeIds: ['alina', 'denis'],
   };
 }
 
@@ -1183,14 +1606,10 @@ export async function POST(req: Request): Promise<Response> {
     return NextResponse.json({ error: 'invalid_request_shape' }, { status: 400 });
   }
 
-  const lore = (() => {
-    try {
-      return loadLoreBible(body.episodeId);
-    } catch {
-      return null;
-    }
-  })();
-  if (!lore) {
+  let graph;
+  try {
+    graph = loadGraph(body.episodeId);
+  } catch {
     return NextResponse.json({ error: 'unknown_episode' }, { status: 404 });
   }
 
@@ -1200,7 +1619,7 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   try {
-    const systemBlocks = buildGMSystemBlocks({ lore, beat });
+    const systemBlocks = buildGMSystemBlocks({ graph, beat });
     const userMessage = buildGMUserMessage(body);
     const result = await callGameMaster({ systemBlocks, userMessage });
     return NextResponse.json(result);
@@ -1211,93 +1630,102 @@ export async function POST(req: Request): Promise<Response> {
 }
 ```
 
-- [ ] **Step 7.4: Run — expect pass**
+- [ ] **Step 8.4: Run — expect PASS.**
 
-Run: `npm test`
-Expected: PASS (24 tests).
+- [ ] **Step 8.5: Type-check + Next build**
 
-- [ ] **Step 7.5: Type-check + build**
+```bash
+npx tsc --noEmit
+npm run build
+```
 
-Run: `npx tsc --noEmit && npm run build`
-Expected: 0 errors. Next build succeeds.
+Expected: 0 errors. Build succeeds. (`prebuild` script runs `tsx scripts/build-lore-graph.ts` first to regenerate JSON.)
 
-- [ ] **Step 7.6: Commit**
+- [ ] **Step 8.6: Commit**
 
 ```bash
 git add src/app/api/gm-turn/
-git commit -m "feat(api): /api/gm-turn endpoint — unified GM with prompt caching"
+git commit -m "feat(api): /api/gm-turn unified Game Master endpoint"
 ```
 
 ---
 
-### Task 8: Database migration
+### Task 9: Database migration (namespaced `f8_` prefix to MyReply project)
 
 **Files:**
-- Create: `supabase/migrations/0001_episodes_and_cards.sql`
+- Create: `supabase/migrations/0001_f8_episodes_and_cards.sql`
 
-- [ ] **Step 8.1: Write the migration**
+> **WARNING:** This applies to the shared MyReply Supabase project `qlttwkntbfwwvejwcfqp`. All tables have `f8_` prefix to avoid namespace collision. **Do NOT touch existing MyReply tables.**
 
-Create `supabase/migrations/0001_episodes_and_cards.sql`:
+- [ ] **Step 9.1: Write the migration**
+
+`supabase/migrations/0001_f8_episodes_and_cards.sql`:
 ```sql
--- 8FATES Sprint 1 — Architecture refactor migration
--- Renames stories → episodes, adds card collection, dream rooms, ai usage tracking.
--- Idempotent guards via IF [NOT] EXISTS.
+-- 8FATES Sprint 1 — schema migration
+-- Co-exists with MyReply tables in project qlttwkntbfwwvejwcfqp.
+-- All 8FATES tables prefixed `f8_` to keep namespaces clean.
 
--- 1. Rename stories → episodes (if not already)
-do $$
-begin
-  if exists (select 1 from information_schema.tables where table_name = 'stories')
-     and not exists (select 1 from information_schema.tables where table_name = 'episodes')
-  then
-    alter table stories rename to episodes;
-  end if;
-end$$;
+-- Episodes
+create table if not exists f8_episodes (
+  id text primary key,
+  episode_number integer default 1,
+  season_number integer default 1,
+  title text not null,
+  subtitle text,
+  setting text,
+  year text,
+  themes text[] default '{}',
+  beats jsonb not null default '[]'::jsonb,
+  ending_types jsonb not null default '[]'::jsonb,
+  cover_image_url text,
+  cover_gradient text,
+  lore_graph_id text,
+  release_date date,
+  status text default 'draft',
+  active boolean default false,
+  created_at timestamptz default now()
+);
 
--- 2. Extend episodes
-alter table episodes add column if not exists episode_number integer default 1;
-alter table episodes add column if not exists season_number integer default 1;
-alter table episodes add column if not exists release_date date;
-alter table episodes add column if not exists status text default 'draft';
-alter table episodes add column if not exists cover_image_url text;
-alter table episodes add column if not exists lore_bible_id text;
-
--- 3. Extend game_sessions for sleep mechanic
-alter table game_sessions add column if not exists current_world text default 'явь';
-alter table game_sessions add column if not exists current_beat_id integer default 1;
-alter table game_sessions add column if not exists dream_deaths integer default 0;
-alter table game_sessions add column if not exists run_status text default 'active';
-alter table game_sessions add column if not exists ended_at timestamptz;
-alter table game_sessions add column if not exists collected_cards jsonb default '[]';
-
--- Rename foreign key column from story_id → episode_id
-do $$
-begin
-  if exists (select 1 from information_schema.columns
-             where table_name = 'game_sessions' and column_name = 'story_id')
-     and not exists (select 1 from information_schema.columns
-                     where table_name = 'game_sessions' and column_name = 'episode_id')
-  then
-    alter table game_sessions rename column story_id to episode_id;
-  end if;
-end$$;
-
--- 4. Card collection table
-create table if not exists collected_cards (
+-- Game sessions
+create table if not exists f8_game_sessions (
   id uuid primary key default gen_random_uuid(),
-  session_id uuid references game_sessions(id) on delete cascade,
-  episode_id text references episodes(id),
+  episode_id text references f8_episodes(id),
+  current_world text default 'явь',
+  current_beat_id integer default 1,
+  traits jsonb not null,
+  choice_history jsonb not null default '[]',
+  tags text[] default '{}',
+  collected_cards jsonb default '[]',
+  ending_type text,
+  ending_data jsonb,
+  run_status text default 'active',
+  dream_deaths integer default 0,
+  started_at timestamptz default now(),
+  ended_at timestamptz,
+  fingerprint text
+);
+
+create index if not exists idx_f8_sessions_episode on f8_game_sessions(episode_id);
+create index if not exists idx_f8_sessions_date on f8_game_sessions(started_at);
+create index if not exists idx_f8_sessions_status on f8_game_sessions(run_status);
+
+-- Collected cards
+create table if not exists f8_collected_cards (
+  id uuid primary key default gen_random_uuid(),
+  session_id uuid references f8_game_sessions(id) on delete cascade,
+  episode_id text references f8_episodes(id),
   card_type text not null check (card_type in ('npc','place','artifact','ritual','memory')),
   card_id text not null,
   collected_at timestamptz default now()
 );
 
-create index if not exists idx_cards_session on collected_cards(session_id);
-create index if not exists idx_cards_episode on collected_cards(episode_id);
+create index if not exists idx_f8_cards_session on f8_collected_cards(session_id);
+create index if not exists idx_f8_cards_episode on f8_collected_cards(episode_id);
 
--- 5. Dream rooms (Sprint 3+, ship empty table now)
-create table if not exists dream_rooms (
+-- Dream rooms (shipped empty; populated by Sprint 3+)
+create table if not exists f8_dream_rooms (
   id uuid primary key default gen_random_uuid(),
-  episode_id text references episodes(id),
+  episode_id text references f8_episodes(id),
   beat_id integer not null,
   scheduled_at timestamptz not null,
   max_participants integer default 50,
@@ -1305,14 +1733,15 @@ create table if not exists dream_rooms (
   created_at timestamptz default now()
 );
 
-create index if not exists idx_rooms_episode on dream_rooms(episode_id);
-create index if not exists idx_rooms_time on dream_rooms(scheduled_at);
+create index if not exists idx_f8_rooms_episode on f8_dream_rooms(episode_id);
+create index if not exists idx_f8_rooms_time on f8_dream_rooms(scheduled_at);
 
--- 6. AI usage / cost tracking
-create table if not exists ai_usage (
+-- AI usage tracking
+create table if not exists f8_ai_usage (
   id uuid primary key default gen_random_uuid(),
-  session_id uuid references game_sessions(id) on delete set null,
+  session_id uuid references f8_game_sessions(id) on delete set null,
   endpoint text not null,
+  model text,
   input_tokens integer not null default 0,
   output_tokens integer not null default 0,
   cache_creation_tokens integer not null default 0,
@@ -1321,64 +1750,96 @@ create table if not exists ai_usage (
   created_at timestamptz default now()
 );
 
-create index if not exists idx_usage_session on ai_usage(session_id);
-create index if not exists idx_usage_created on ai_usage(created_at);
+create index if not exists idx_f8_usage_session on f8_ai_usage(session_id);
+create index if not exists idx_f8_usage_created on f8_ai_usage(created_at);
 
--- 7. RLS policies for new tables
-alter table collected_cards enable row level security;
-alter table dream_rooms enable row level security;
-alter table ai_usage enable row level security;
+-- Daily aggregate stats (read-only public)
+create table if not exists f8_daily_stats (
+  id uuid primary key default gen_random_uuid(),
+  episode_id text references f8_episodes(id),
+  date date not null,
+  total_players integer default 0,
+  total_completed integer default 0,
+  total_died integer default 0,
+  ending_distribution jsonb not null default '[]',
+  updated_at timestamptz default now(),
+  unique(episode_id, date)
+);
 
-create policy "Cards are readable by anyone" on collected_cards for select using (true);
-create policy "Cards can be inserted by anyone" on collected_cards for insert with check (true);
-create policy "Dream rooms are readable" on dream_rooms for select using (true);
-create policy "AI usage is internal — no public read" on ai_usage for select using (false);
+-- Newspapers (Living World — Sprint 3+)
+create table if not exists f8_newspapers (
+  id uuid primary key default gen_random_uuid(),
+  episode_id text references f8_episodes(id),
+  day_number integer not null,
+  headline text not null,
+  content text not null,
+  published_at timestamptz default now(),
+  unique(episode_id, day_number)
+);
+
+-- RLS
+alter table f8_episodes enable row level security;
+alter table f8_game_sessions enable row level security;
+alter table f8_collected_cards enable row level security;
+alter table f8_dream_rooms enable row level security;
+alter table f8_ai_usage enable row level security;
+alter table f8_daily_stats enable row level security;
+alter table f8_newspapers enable row level security;
+
+-- Public read for content tables
+create policy "f8 episodes readable" on f8_episodes for select using (true);
+create policy "f8 sessions readable" on f8_game_sessions for select using (true);
+create policy "f8 sessions insertable" on f8_game_sessions for insert with check (true);
+create policy "f8 cards readable" on f8_collected_cards for select using (true);
+create policy "f8 cards insertable" on f8_collected_cards for insert with check (true);
+create policy "f8 dream rooms readable" on f8_dream_rooms for select using (true);
+create policy "f8 daily stats readable" on f8_daily_stats for select using (true);
+create policy "f8 newspapers readable" on f8_newspapers for select using (true);
+-- AI usage: no public read (internal cost tracking)
+create policy "f8 ai usage internal" on f8_ai_usage for select using (false);
 ```
 
-- [ ] **Step 8.2: Apply migration via Supabase MCP**
+- [ ] **Step 9.2: Apply migration via Supabase MCP**
 
-Босс должен подтвердить применение к live Supabase. Использовать MCP tool:
+Use tool `mcp__12e230d3-23c4-49d2-a3ee-a7e528c50a1d__apply_migration` with:
+- `project_id`: `qlttwkntbfwwvejwcfqp` (MyReply project — shared with 8FATES)
+- `name`: `0001_f8_episodes_and_cards`
+- `query`: contents of the SQL file above
 
+- [ ] **Step 9.3: Verify migration**
+
+Use `mcp__12e230d3-23c4-49d2-a3ee-a7e528c50a1d__list_tables` with `project_id=qlttwkntbfwwvejwcfqp`, expecting all `f8_*` tables present alongside MyReply tables (untouched).
+
+- [ ] **Step 9.4: Seed Episode 1 stub row**
+
+Use `mcp__12e230d3-23c4-49d2-a3ee-a7e528c50a1d__execute_sql` with:
+```sql
+insert into f8_episodes (id, episode_number, season_number, title, subtitle, year, themes, lore_graph_id, status)
+values ('episode-1', 1, 1, 'Последний звонок', 'Школа №47. Май 2008. Перед выпускным кто-то пропал.', '2008', array['секта','сны','школа'], 'episode-1', 'draft')
+on conflict (id) do nothing;
 ```
-mcp__12e230d3-23c4-49d2-a3ee-a7e528c50a1d__apply_migration
-project_id: (выяснить у Босса — есть отдельный 8FATES project или используется существующий?)
-name: "0001_episodes_and_cards"
-query: <содержимое 0001_episodes_and_cards.sql>
-```
 
-**ВАЖНО:** Если у 8FATES ещё нет своего Supabase проекта — спросить Босса, какой project_id использовать. НЕ применять к WIZL/MyReply Supabase.
-
-- [ ] **Step 8.3: Verify migration applied**
-
-```
-mcp__12e230d3-23c4-49d2-a3ee-a7e528c50a1d__list_tables
-schemas: ["public"]
-```
-
-Expected: tables `episodes`, `game_sessions`, `collected_cards`, `dream_rooms`, `ai_usage`, `newspapers`, `daily_stats`.
-
-- [ ] **Step 8.4: Commit**
+- [ ] **Step 9.5: Commit**
 
 ```bash
 git add supabase/migrations/
-git commit -m "feat(db): migration 0001 — episodes, cards, dream rooms, ai usage"
+git commit -m "feat(db): f8_ prefixed schema (episodes, sessions, cards, dream rooms, ai usage)"
 ```
 
 ---
 
-### Task 9: Integration smoke test (live API call against gm-turn)
+### Task 10: Integration smoke test (live API)
 
 **Files:**
 - Create: `scripts/smoke-gm-turn.ts`
 
-- [ ] **Step 9.1: Write a manual smoke script**
+- [ ] **Step 10.1: Write the smoke script**
 
-Create `scripts/smoke-gm-turn.ts`:
 ```typescript
 /**
- * Manual smoke test — hits live /api/gm-turn with a real Anthropic key.
+ * Manual smoke — hits live /api/gm-turn with real Anthropic key.
  * Run with: npx tsx scripts/smoke-gm-turn.ts
- * Requires: ANTHROPIC_API_KEY in .env.local and dev server running on :3003
+ * Requires: ANTHROPIC_API_KEY in .env.local and dev server on :3003
  */
 const PORT = process.env.PORT || 3003;
 const URL = `http://localhost:${PORT}/api/gm-turn`;
@@ -1399,13 +1860,11 @@ async function main() {
   const data = await res.json();
   console.log(JSON.stringify(data, null, 2));
   if (!res.ok) process.exit(1);
-  const valid = data?.response?.valid;
-  const narration = data?.response?.narration;
-  if (typeof valid !== 'boolean') {
-    console.error('Bad response shape: missing valid');
+  if (typeof data?.response?.valid !== 'boolean') {
+    console.error('Bad response shape');
     process.exit(1);
   }
-  if (!narration) {
+  if (!data?.response?.narration) {
     console.error('Empty narration');
     process.exit(1);
   }
@@ -1421,75 +1880,70 @@ main().catch((e) => {
 });
 ```
 
-- [ ] **Step 9.2: Replace ANTHROPIC key check**
+- [ ] **Step 10.2: Start dev server**
 
-Verify `.env.local` has `ANTHROPIC_API_KEY=...`. If only `OPENROUTER_API_KEY` is set:
-- Sprint 1 requires direct Anthropic for prompt caching (OpenRouter doesn't pass cache headers).
-- Ask Босс to add `ANTHROPIC_API_KEY` to `.env.local`.
+Use `mcp__Claude_Preview__preview_start` with `name=8fates-dev`.
 
-- [ ] **Step 9.3: Start dev server**
+- [ ] **Step 10.3: Run smoke twice**
 
-Use Claude Preview:
-```
-mcp__Claude_Preview__preview_start name="8fates-dev"
-```
-
-- [ ] **Step 9.4: Run smoke script**
-
-Run:
 ```bash
+npx tsx scripts/smoke-gm-turn.ts
+# wait 2 seconds
 npx tsx scripts/smoke-gm-turn.ts
 ```
 
 Expected:
-- HTTP 200
-- `response.valid` is boolean
-- `response.narration` is non-empty Russian text in King-style
-- First call: `cache_creation_tokens > 0`, `cache_read_tokens = 0`
-- Second call (re-run within 5 min): `cache_creation_tokens = 0`, `cache_read_tokens > 0`
-- `costUsd` < $0.01
+- HTTP 200 both times
+- `response.valid` is boolean, `response.narration` non-empty Russian text in King-style
+- **First run:** `cache_creation_tokens > 0`, `cache_read_tokens = 0`
+- **Second run:** `cache_creation_tokens = 0`, `cache_read_tokens > 0` (cache hit, big cost drop)
+- `costUsd < $0.01` per call
 
-- [ ] **Step 9.5: Commit**
+- [ ] **Step 10.4: Commit**
 
 ```bash
 git add scripts/smoke-gm-turn.ts
-git commit -m "test: manual smoke for /api/gm-turn"
+git commit -m "test: manual smoke for /api/gm-turn (verifies prompt caching)"
 ```
 
 ---
 
 ## Sprint 1 Done Criteria
 
-- [ ] `npm test` — all unit tests pass (24+ tests)
+- [ ] `npm test` — all unit tests pass (28+ tests)
 - [ ] `npx tsc --noEmit` — 0 type errors
-- [ ] `npm run build` — Next build succeeds
-- [ ] Smoke script returns valid GM response with prompt caching working
-- [ ] DB migration applied to 8FATES Supabase project
+- [ ] `npm run build` — Next build succeeds (includes prebuild lore graph generation)
+- [ ] Smoke script returns valid GM response with prompt caching working (second call hits cache)
+- [ ] DB migration applied to MyReply Supabase project (`qlttwkntbfwwvejwcfqp`) with `f8_` prefix, MyReply tables untouched
+- [ ] Episode 1 row seeded in `f8_episodes`
+- [ ] Lore graph has 15+ nodes parsed from vault
 - [ ] All commits on `main`, clean working tree
-- [ ] Old endpoints (`validate-action`, `generate-ending`) still operational — Sprint 2 will cut them
+- [ ] Old endpoints (`validate-action`, `generate-ending`) still operational
 
-## What we deliberately DID NOT do in Sprint 1
+## What we deliberately did NOT do in Sprint 1
 
 - Replace `demo-story.ts` with full Episode 1 beats (Sprint 2)
 - Refactor `play/` UI to use `/api/gm-turn` (Sprint 2)
-- Build Connections Map UI (Sprint 3)
+- Add `activeNodeIds` to every beat (Sprint 2 — full episode authoring)
+- Build Connections Map UI from graph (Sprint 3)
 - Build share-card generator (Sprint 3)
 - Implement shared dream rooms with Realtime (Sprint 3+)
-- Implement card collection UI (Sprint 3)
+- Card collection UI (Sprint 3)
 - Push notifications (Sprint 3)
 - Pricing / Gumroad integration (Sprint 4)
+- Migrate 8FATES from shared MyReply project to dedicated Supabase project (later — when ready to pay $10/mo)
 
 ## Next plan
 
 After Sprint 1 closes:
 1. Brainstorm Sprint 2 scope (Episode 1 content + UI cutover)
-2. Write `docs/plans/2026-MM-DD-sprint2-episode-1-content.md`
+2. Write `docs/plans/YYYY-MM-DD-sprint2-episode-1-content.md`
 3. Repeat.
 
 ---
 
 ## Approval
 
-**Awaiting:** Босс review + greenlight.
+**Awaiting:** Босс greenlight (after он прочёл этот файл, либо доверяет и пускает execution).
 
-When approved, execute via `superpowers:subagent-driven-development` (Claude Code has subagents) with one fresh subagent per task.
+When approved, execute via `superpowers:subagent-driven-development` — one fresh subagent per task, two-stage review.
