@@ -6,3 +6,6 @@ out/
 .env.production
 *.tsbuildinfo
 next-env.d.ts
+
+# Generated lore graphs (built from lore-vault/)
+src/lib/lore/generated/
