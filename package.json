@@ -6,7 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prebuild": "tsx scripts/build-lore-graph.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.97.0",
@@ -24,5 +27,11 @@
     "tailwind-merge": "^3.5.0",
     "tailwindcss": "^4.2.0",
     "typescript": "^5.9.3"
+  },
+  "devDependencies": {
+    "@vitest/ui": "^2.1.9",
+    "gray-matter": "^4.0.3",
+    "happy-dom": "^20.9.0",
+    "vitest": "^2.1.9"
   }
 }
