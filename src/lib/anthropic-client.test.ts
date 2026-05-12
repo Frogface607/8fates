@@ -1,6 +1,21 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { callGameMaster } from './anthropic-client';
+import { callGameMaster, stripCodeFences } from './anthropic-client';
 import type { AnthropicTextBlock } from './game-master-prompt';
+
+describe('stripCodeFences', () => {
+  it('strips ```json fences', () => {
+    expect(stripCodeFences('```json\n{"a":1}\n```')).toBe('{"a":1}');
+  });
+  it('strips plain ``` fences', () => {
+    expect(stripCodeFences('```\n{"a":1}\n```')).toBe('{"a":1}');
+  });
+  it('returns text unchanged when no fences', () => {
+    expect(stripCodeFences('{"a":1}')).toBe('{"a":1}');
+  });
+  it('trims leading/trailing whitespace', () => {
+    expect(stripCodeFences('   {"a":1}   ')).toBe('{"a":1}');
+  });
+});
 
 describe('callGameMaster', () => {
   beforeEach(() => {
@@ -27,6 +42,20 @@ describe('callGameMaster', () => {
     });
     expect(res.response.valid).toBe(true);
     expect(res.usage.cacheCreationTokens).toBe(80);
+  });
+
+  it('parses fenced JSON response (Haiku wraps in ```json)', async () => {
+    const fake = mockAnthropic({
+      content: [{ type: 'text', text: '```json\n{"valid":true,"narration":"ok","traitEffects":[],"tagsAdded":[],"cardsUnlocked":[],"dangerLevel":0,"died":false,"nextBeatId":2}\n```' }],
+      usage: { input_tokens: 100, output_tokens: 50, cache_creation_input_tokens: 0, cache_read_input_tokens: 80 },
+    });
+    const res = await callGameMaster({
+      systemBlocks: [{ type: 'text', text: 'sys' }],
+      userMessage: 'hi',
+      _client: fake,
+    });
+    expect(res.response.valid).toBe(true);
+    expect(res.usage.cacheReadTokens).toBe(80);
   });
 
   it('rejects non-JSON content', async () => {

@@ -3,7 +3,18 @@ import type { GMTurnResponse } from './episode-types';
 import type { AnthropicTextBlock } from './game-master-prompt';
 
 const MODEL = 'claude-haiku-4-5-20251001';
-const MAX_TOKENS = 600;
+const MAX_TOKENS = 1500;
+
+/**
+ * Strip markdown code fences from model output. Haiku 4.5 often wraps JSON in
+ * ```json ... ``` despite instructions; this normalizes the response.
+ */
+export function stripCodeFences(text: string): string {
+  const trimmed = text.trim();
+  const fence = /^```(?:json|JSON)?\s*\n([\s\S]*?)\n```\s*$/;
+  const m = trimmed.match(fence);
+  return m ? m[1].trim() : trimmed;
+}
 
 export interface CallGameMasterParams {
   systemBlocks: AnthropicTextBlock[];
@@ -42,11 +53,12 @@ export async function callGameMaster(params: CallGameMasterParams): Promise<Call
   const text = firstBlock?.type === 'text' ? firstBlock.text : '';
   if (!text) throw new Error('Empty response from Game Master');
 
+  const cleaned = stripCodeFences(text);
   let parsed: GMTurnResponse;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(cleaned);
   } catch {
-    throw new Error(`Game Master did not return JSON: ${text.slice(0, 200)}`);
+    throw new Error(`Game Master did not return JSON: ${cleaned.slice(0, 200)}`);
   }
 
   const usage = result.usage ?? {};
