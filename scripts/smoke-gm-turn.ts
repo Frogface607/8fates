@@ -4,7 +4,7 @@
  * Requires: ANTHROPIC_API_KEY in .env.local and dev server on :3003
  */
 const PORT = process.env.PORT || 3003;
-const URL = `http://localhost:${PORT}/api/gm-turn`;
+const ENDPOINT = `http://localhost:${PORT}/api/gm-turn`;
 
 interface SmokeResponse {
   response?: {
@@ -24,7 +24,7 @@ interface SmokeResponse {
 }
 
 async function main() {
-  const res = await fetch(URL, {
+  const res = await fetch(ENDPOINT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
